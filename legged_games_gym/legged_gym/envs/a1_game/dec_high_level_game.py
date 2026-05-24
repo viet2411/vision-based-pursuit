@@ -1355,14 +1355,22 @@ class DecHighLevelGame():
         command_ang_vel = command_agent[:, 1]
         next_state = torch.zeros_like(agent_state)
 
-        next_state[:, 0] = agent_state[:, 0] + (command_lin_vel/command_ang_vel) * (torch.sin(agent_state[:, 3] +
-                                                                                              command_ang_vel * self.hl_dt) - torch.sin(agent_state[:, 3]))
-        next_state[:, 1] = agent_state[:, 1] - (command_lin_vel / command_ang_vel) * (torch.cos(agent_state[:, 3] +
-                                                                                                command_ang_vel * self.hl_dt) - torch.cos(
-            agent_state[:, 3]))
+        yaw = agent_state[:, 3]
+        # The exact-integration form below divides by the angular velocity, which is a
+        # 0/0 singularity for straight-line motion primitives (ang_vel == 0) and yields
+        # NaN. Use the straight-line limit (x += v*dt*cos(yaw)) for those envs.
+        straight = torch.abs(command_ang_vel) < 1e-6
+        safe_ang_vel = torch.where(straight, torch.ones_like(command_ang_vel), command_ang_vel)
+
+        dx_curved = (command_lin_vel / safe_ang_vel) * (torch.sin(yaw + command_ang_vel * self.hl_dt) - torch.sin(yaw))
+        dy_curved = -(command_lin_vel / safe_ang_vel) * (torch.cos(yaw + command_ang_vel * self.hl_dt) - torch.cos(yaw))
+        dx_straight = command_lin_vel * self.hl_dt * torch.cos(yaw)
+        dy_straight = command_lin_vel * self.hl_dt * torch.sin(yaw)
+
+        next_state[:, 0] = agent_state[:, 0] + torch.where(straight, dx_straight, dx_curved)
+        next_state[:, 1] = agent_state[:, 1] + torch.where(straight, dy_straight, dy_curved)
         next_state[:, 2] = agent_state[:, 2]
-        next_state[:, 3] = agent_state[:, 3] + self.hl_dt * command_ang_vel
-        next_state[:, 3] = wrap_to_pi(next_state[:, 3])
+        next_state[:, 3] = wrap_to_pi(yaw + self.hl_dt * command_ang_vel)
 
         return next_state
 
